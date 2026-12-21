@@ -386,6 +386,16 @@ function draw(){
     if(player.rapid>0){ctx.fillStyle="rgba(250,204,21,.85)";ctx.fillRect(40,60,60*player.rapid/8,5);}
     if(player.shield>0){ctx.fillStyle="rgba(56,189,248,.85)";ctx.fillRect(40,68,60*player.shield/6,5);}
   }
+  /* 道具图例：左上角常驻 */
+  const LEG=[["T","#22d3ee","三连炮·火力升级"],["R","#facc15","速射·8秒超快"],["S","#38bdf8","护盾·挡一次攻击"],["L","#4ade80","加命·生命+1"]];
+  let ly=94;
+  for(const it of LEG){
+    ctx.globalAlpha=0.9;ctx.fillStyle=it[1];
+    ctx.beginPath();ctx.arc(20,ly,6.5,0,TAU);ctx.fill();ctx.globalAlpha=1;
+    text(it[0],20,ly+0.5,9,"#082f49");
+    text(it[2],32,ly,11,"#94a3b8","left","normal");
+    ly+=16;
+  }
   if(muted)text("🔇",W-16,66,14,"#64748b","right","normal");
 
   if(G.flash>0){ctx.fillStyle="rgba(255,255,255,"+(G.flash*0.5).toFixed(2)+")";ctx.fillRect(0,0,W,H);}
