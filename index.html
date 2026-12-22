@@ -34,26 +34,12 @@
       touch-action:none;           /* 关键：阻止浏览器接管触摸手势 */
       box-shadow:0 0 60px rgba(56,120,255,.28),0 0 0 1px rgba(90,140,255,.25);
     }
-    /* ----- 无头自测日志（默认隐藏，?test=1 时显示） ----- */
-    #testlog{
-      position:fixed;
-      left:6px;
-      bottom:6px;
-      z-index:9;
-      color:#4ade80;
-      font:11px/1.5 Consolas,monospace;
-      white-space:pre;
-      display:none;
-      text-shadow:0 0 4px #000;
-    }
   </style>
 </head>
 <body>
   <!-- ========== HTML5：游戏载体 ========== -->
   <!-- 画布外层容器：负责居中与等比缩放 -->
   <div id="wrap"><canvas id="cv"></canvas></div>
-  <!-- 自测输出区：机器人对局时写入 frames/score/kills 等指标 -->
-  <pre id="testlog"></pre>
 
   <script>
   "use strict";
@@ -61,23 +47,24 @@
    * 星际突击 SPACE STRIKER
    * 单文件 HTML5 Canvas 太空射击游戏（零依赖 / 零素材 / 离线可玩）
    *
-   * 目录：
+   * 目录（★ = 核心代码，文中以 ★ 横幅着重标注，可全文搜索 "核心代码" 定位）：
    *   1. 画布与视口适配
    *   2. 音效系统（WebAudio 实时合成）
    *   3. 全局状态与实体容器
    *   4. 输入系统（键盘 + 指针/触屏）
    *   5. 开局 / 重置
    *   6. 生成器（敌人 / Boss / 道具 / 粒子）
-   *   7. 主更新 step(dt)：移动、开火、碰撞、升级
-   *   8. 绘制 draw()：背景、实体、HUD、覆盖层
-   *   9. 主循环与无头自测驱动
+   *   7. 主更新 step(dt)：移动、开火、AI、升级      ★ 核心代码②
+   *      7.7~7.9 碰撞检测与拾取                    ★ 核心代码③
+   *   8. 绘制 draw()：渲染管线                      ★ 核心代码④
+   *   9. 游戏主循环 tick/loop                       ★ 核心代码①（心脏）
    * ========================================================== */
 
   /* ==========================================================
    * 1. 画布与视口适配
    * ========================================================== */
   const W = 480, H = 720;                       // 逻辑分辨率（所有游戏坐标基于此）
-  const cv  = document.getElementById("cv");  // 画布元素（缓存，避免重复查询）
+  const cv  = document.getElementById("cv");   // 画布元素（缓存，避免重复查询）
   const ctx = cv.getContext("2d");             // 2D 绘图上下文
   const TAU = Math.PI * 2;                     // 圆周常量
   const R   = Math.random;                     // 随机数简写
@@ -245,13 +232,6 @@
   /* ==========================================================
    * 5. 开局 / 重置
    * ========================================================== */
-  /* 无头自测开关：?test=1 机器人 | ?over=1 送死演示 | ?ptr=1 拖动路径自测 | ?skip=N 快进 N 秒 */
-  const QS = new URLSearchParams(location.search);
-  const TEST = QS.has("test"), DEMO_OVER = QS.has("over"), PTR = QS.has("ptr");
-  const errs = [];                                   // 收集运行时错误供自测输出
-  addEventListener("error", e => errs.push(e.message + " @" + e.lineno + ":" + e.colno));
-  addEventListener("unhandledrejection", e => errs.push("reject:" + e.reason));
-
   /** 重置一局的全部状态 */
   function reset(){
     player = { x: W / 2, y: H - 90, r: 13, cd: 0, inv: 0, shield: 0, weapon: 1, rapid: 0 };
@@ -259,7 +239,6 @@
     G.score = 0; G.lives = 3; G.level = 1; G.kills = 0; G.time = 0;
     G.shake = 0; G.flash = 0; G.overT = 0; G.bossLevel = 0;
     spawnT = 0.6;
-    if(DEMO_OVER){ G.lives = 1; spawnT = 0.1; }      // 送死演示：1 命 + 高密度刷怪
   }
   /** 开始新一局 */
   function startGame(){
@@ -276,10 +255,10 @@
   function spawnEnemy(){
     const lv = G.level, r = R();
     const t = r < 0.55 ? "scout" : (r < 0.82 ? "zig" : "tank");
-    const e = { type: t, x: 34 + R() * (W - 68), y: -34, t: R() * 9, hp: 1, r: 14, fire: 1.2 + R() * 2, vy: 0, vx: 0 };
+    const e = { type: t, x: 34 + R() * (W - 68), y: -34, t: R() * 9, hp: 1, r: 14, vy: 0, vx: 0 };
     if(t === "scout"){ e.vy = 125 + lv * 12; e.x0 = e.x; e.amp = 36 + R() * 54; e.sp = 1.4 + R() * 1.4; }  // 正弦俯冲
     if(t === "zig"){   e.vy = 105 + lv * 9;  e.vx = (R() < 0.5 ? -1 : 1) * (95 + lv * 10); }               // 折线冲撞
-    if(t === "tank"){  e.hp = 3 + Math.floor(lv / 2); e.r = 20; e.vy = 52 + lv * 4; }                      // 厚血炮台
+    if(t === "tank"){  e.hp = 3 + Math.floor(lv / 2); e.r = 20; e.vy = 52 + lv * 4; e.fire = 1.2 + R() * 2; }  // 厚血炮台
     enemies.push(e);
   }
   /** 生成 Boss（横向巡航 + 双弹幕） */
@@ -290,9 +269,8 @@
     G.flash = 0.35;
     SFX.level();
   }
-  /** 按权重随机掉落一个道具；送死演示不掉落 */
+  /** 按权重随机掉落一个道具 */
   function dropPow(x, y){
-    if(DEMO_OVER) return;
     let r = R(), acc = 0, ty = POWT[0];
     for(const p of POWT){
       acc += p[1];
@@ -309,9 +287,11 @@
     if(parts.length > 600) parts.splice(0, parts.length - 600);   // 粒子上限，保帧率
   }
 
-  /* ==========================================================
-   * 7. 主更新 step(dt)
-   * ========================================================== */
+  /* ╔══════════════════════════════════════════════════════════╗
+     ║  ★★★ 核心代码 ② ★★★  主更新 step(dt)                      ║
+     ║  游戏全部"规则"在此：移动→开火→子弹→升级→敌AI→道具          ║
+     ║  原则：只改数据，不碰绘制                                    ║
+     ╚══════════════════════════════════════════════════════════╝ */
   function step(dt){
     G.time += dt;
     /* --- 背景与粒子：任何状态都推进（菜单也有动态星空） --- */
@@ -330,29 +310,14 @@
     if(G.state === "over") G.overT += dt;
     if(G.state !== "playing") return;                  // 以下仅对局中执行
 
-    /* --- 7.1 玩家移动（键盘 / 自测机器人 / 指针拖动 三选一） --- */
+    /* --- 7.1 玩家移动（键盘 / 指针拖动 二选一） --- */
     const P = player, spd = 330;
     let dx = 0, dy = 0;
     if(keys["arrowleft"]  || keys["a"]) dx -= 1;
     if(keys["arrowright"] || keys["d"]) dx += 1;
     if(keys["arrowup"]    || keys["w"]) dy -= 1;
     if(keys["arrowdown"]  || keys["s"]) dy += 1;
-    if(TEST && !DEMO_OVER && !PTR){                    // 自测机器人：挑最安全的一列
-      const cols = [60, 165, 270, 375, 420];
-      let best = P.x, bd = -1;
-      for(const c of cols){
-        let d = 1e9;
-        for(const o of enemies) if(o.y < P.y){ const dd = Math.abs(o.x - c) + (P.y - o.y) * 0.35; if(dd < d) d = dd; }
-        for(const b of ebullets){ const dd = Math.abs(b.x - c) + (P.y - b.y) * 0.6; if(dd < d) d = dd; }
-        if(d > bd){ bd = d; best = c; }
-      }
-      dx = clamp(best - P.x, -1, 1);
-    }else if(PTR || pointer.down){                     // 指针/触屏拖动（PTR 为模拟拖动自测）
-      if(PTR){
-        pointer.down = true;
-        pointer.x = W / 2 + Math.sin(G.time * 1.3) * 160;
-        pointer.y = H - 110;
-      }
+    if(pointer.down){                                  // 指针/触屏拖动
       const tx = pointer.x, ty = clamp(pointer.y - 46, 60, H - 30);   // 手指上方 46px 为船位，避免遮挡
       dx = clamp(tx - P.x, -1, 1);
       dy = clamp(ty - P.y, -1, 1);
@@ -363,9 +328,9 @@
     P.shield = Math.max(0, P.shield - dt);             // 护盾剩余
     P.rapid  = Math.max(0, P.rapid - dt);              // 速射剩余
 
-    /* --- 7.2 自动开火（送死演示除外） --- */
+    /* --- 7.2 自动开火 --- */
     P.cd -= dt;
-    if(P.cd <= 0 && !DEMO_OVER){
+    if(P.cd <= 0){
       P.cd = P.rapid > 0 ? 0.085 : 0.16;               // 速射间隔减半
       const w = P.weapon;
       const shot = (ox, ang) => bullets.push({          // ox 横向偏移、ang 出射角
@@ -448,6 +413,10 @@
     }
     pows = pows.filter(p => p.y < H + 24);
 
+    /* ╔════════════════════════════════════════════════════════╗
+       ║  ★★★ 核心代码 ③ ★★★  碰撞检测与拾取                      ║
+       ║  统一用"距离平方 < 半径和平方"的圆判碰，避免开方运算        ║
+       ╚════════════════════════════════════════════════════════╝ */
     /* --- 7.7 碰撞：我方子弹 vs 敌人 --- */
     for(const b of bullets) for(const e of enemies){
       if(e.dead) continue;
@@ -534,9 +503,11 @@
     pows = pows.filter(p => !p.dead);
   }
 
-  /* ==========================================================
-   * 8. 绘制 draw()
-   * ========================================================== */
+  /* ╔══════════════════════════════════════════════════════════╗
+     ║  ★★★ 核心代码 ④ ★★★  渲染管线 draw()                       ║
+     ║  固定顺序：背景→实体→粒子(加色)→HUD→覆盖层                   ║
+     ║  原则：只读数据，不改状态                                    ║
+     ╚══════════════════════════════════════════════════════════╝ */
   /** 玩家飞船（含尾焰、无敌闪烁、护盾圈） */
   function drawShip(x, y, inv, shield, t){
     ctx.save();
@@ -736,50 +707,22 @@
     ctx.restore();
   }
 
-  /* ==========================================================
-   * 9. 主循环与无头自测驱动
-   * ========================================================== */
-  let last = performance.now(), frames = 0, testT = 0, pxmin = 1e9, pxmax = 0;
-  const testlogEl = document.getElementById("testlog");   // 缓存日志节点
+  /* ╔══════════════════════════════════════════════════════════╗
+     ║  ★★★ 核心代码 ① ★★★  游戏主循环（心脏）                     ║
+     ║  每帧三步：算 dt → step(dt) 改数据 → draw() 画出来           ║
+     ║  requestAnimationFrame 按屏幕刷新率自动回调                  ║
+     ╚══════════════════════════════════════════════════════════╝ */
+  let last = performance.now();
 
-  /** 单帧推进：dt 秒 */
+  /** 单帧推进：now 为 rAF 时间戳 */
   function tick(now){
     const dt = Math.min(0.033, (now - last) / 1000);    // dt 上限 33ms，防切后台后跳变
     last = now;
-    frames++;
-    step(dt);
-    draw();
-    if(TEST){                                           // 自测指标输出（每 0.4s 一次）
-      testT += dt;
-      if(testT > 0.4){
-        testT = 0;
-        if(PTR && player){ pxmin = Math.min(pxmin, player.x); pxmax = Math.max(pxmax, player.x); }
-        const s = "frames=" + frames + " state=" + G.state + " score=" + G.score + " kills=" + G.kills +
-          " lives=" + G.lives + " lv=" + G.level + " enemies=" + enemies.length +
-          " bullets=" + bullets.length + " ebul=" + ebullets.length + " parts=" + parts.length +
-          (PTR ? " ptrRange=" + Math.round(pxmin) + ".." + Math.round(pxmax) : "") +
-          (errs.length ? " ERRORS=" + errs.join("|") : " errors=none");
-        window.__GS = s;
-        testlogEl.style.display = "block";
-        testlogEl.textContent = s;
-      }
-    }
+    step(dt);                                           // ① 更新数据
+    draw();                                             // ② 渲染画面
+    requestAnimationFrame(tick);                        // ③ 预约下一帧
   }
-  /** rAF 主循环（真人游玩路径） */
-  function loop(now){
-    tick(now);
-    requestAnimationFrame(loop);
-  }
-  /* 无头自测：setInterval 驱动（虚拟时间下 rAF 不推进），同时保留 rAF 链供截图合成 */
-  if(TEST){
-    startGame();
-    const SKIP = +(QS.get("skip") || 0);                // 开局快进 SKIP 秒模拟
-    for(let i = 0; i < SKIP * 60; i++) step(1 / 60);
-    setInterval(() => tick(performance.now()), 16);
-    requestAnimationFrame(loop);
-  }else{
-    requestAnimationFrame(loop);
-  }
+  requestAnimationFrame(tick);                          // 启动！
   </script>
 </body>
 </html>
